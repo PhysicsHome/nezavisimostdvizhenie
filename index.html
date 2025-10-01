@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Независимость движений: бросок под углом + велосипед</title>
+<style>
+  :root { --bg:#fff; --fg:#111; --muted:#7a7a7a; --accent:#0066ff; --grid:#e7e7e7; }
+  html,body{margin:0;padding:0;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif}
+  .wrap{max-width:980px;margin:16px auto;padding:12px}
+  h1{font-size:1.15rem;margin:0 0 8px}
+  .row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .panel{border:1px solid #ddd;border-radius:12px;padding:12px}
+  label{display:block;font-size:.92rem;margin:6px 0 4px}
+  input,select,button{font:inherit;padding:8px;border:1px solid #ccc;border-radius:10px;width:100%}
+  button{cursor:pointer;background:#f9f9f9}
+  button.primary{background:var(--accent);color:#fff;border-color:var(--accent)}
+  .btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+  canvas{width:100%;height:420px;border:1px solid #ddd;border-radius:12px;background:#fff}
+  .note{font-size:.9rem;color:var(--muted)}
+  .legend{display:flex;gap:12px;flex-wrap:wrap;margin-top:8px;font-size:.9rem}
+  .chip{display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border:1px solid #ddd;border-radius:999px}
+  .dot{width:12px;height:12px;border-radius:50%}
+  .kpi{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:8px}
+  .kpi div{border:1px solid #eee;border-radius:10px;padding:8px;background:#fafafa}
+  .kpi b{display:block;font-size:.95rem}
+  .tips{margin-top:8px;font-size:.9rem;color:#333}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Принцип независимости движений при броске под углом</h1>
+
+  <div class="row">
+    <div class="panel">
+      <label>Сценарий</label>
+      <select id="scenario">
+        <option value="bike">1) Велосипед + тело (v<sub>вел</sub> = v<sub>0</sub>cosα)</option>
+        <option value="solo">2) Только тело</option>
+      </select>
+
+      <label>Начальная скорость v<sub>0</sub> (м/с)</label>
+      <input id="v0" type="number" value="20" min="0" step="0.1" />
+
+      <label>Угол броска α (градусы)</label>
+      <input id="ang" type="number" value="45" min="0" max="89.9" step="0.1" />
+
+      <label>Ускорение свободного падения g (м/с²)</label>
+      <input id="g" type="number" value="9.81" min="0.1" step="0.01" />
+
+      <div class="btns">
+        <button id="start" class="primary">Старт</button>
+        <button id="pause">Пауза</button>
+        <button id="reset">Сброс</button>
+        <button id="step">Шаг +0.05 с</button>
+        <button id="randomize">Случайно</button>
+      </div>
+
+      <div class="legend">
+        <span class="chip"><span class="dot" style="background:#111"></span> Снаряд</span>
+        <span class="chip"><span class="dot" style="background:#2a9d8f"></span> Велосипед (равномерно)</span>
+        <span class="chip"><span class="dot" style="background:#e76f51"></span> Вектор v<sub>x</sub></span>
+        <span class="chip"><span class="dot" style="background:#264653"></span> Вектор v<sub>y</sub></span>
+        <span class="chip"><span class="dot" style="background:#888"></span> Вертикальная проекция (совпадение x)</span>
+      </div>
+
+      <p class="note">Совет: изменяйте α и наблюдайте, что при том же v<sub>0</sub> велосипед в сценарии (1) движется с v<sub>вел</sub> = v<sub>0</sub>cosα и всё время находится «под снарядом» — это и есть независимость по осям.</p>
+    </div>
+
+    <div class="panel">
+      <canvas id="cv" width="920" height="420"></canvas>
+      <div class="kpi">
+        <div><b>t</b><span id="tKpi">0.00 с</span></div>
+        <div><b>x(t)</b><span id="xKpi">0.00 м</span></div>
+        <div><b>y(t)</b><span id="yKpi">0.00 м</span></div>
+        <div><b>Дальность R</b><span id="rKpi">—</span></div>
+      </div>
+      <div class="tips">
+        Учебные подписи: Горизонтальное движение — равномерное (постоянный v<sub>x</sub>), вертикальное — равноускоренное (изменяется v<sub>y</sub> под действием g).
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const cv = $("cv"), ctx = cv.getContext("2d");
+
+  const ui = {
+    scenario: $("scenario"),
+    v0: $("v0"),
+    ang: $("ang"),
+    g: $("g"),
+    start: $("start"),
+    pause: $("pause"),
+    reset: $("reset"),
+    step: $("step"),
+    random: $("randomize"),
+    tKpi: $("tKpi"), xKpi: $("xKpi"), yKpi: $("yKpi"), rKpi: $("rKpi"),
+  };
+
+  // Состояние симуляции
+  let running = false;
+  let t = 0;          // модельное время
+  let dt = 1/60;      // шаг по времени (с)
+  let x=0, y=0;       // текущие координаты (м)
+  let vx=0, vy=0;     // текущие скорости (м/с)
+  let xBike=0;        // положение велосипеда (м)
+  let scale = 4;      // пикселей на метр (адаптивно пересчитаем)
+  let groundYpx = cv.height - 40; // высота земли в пикселях
+  let tFlight = Infinity; // время полета (для остановки)
+
+  function toRad(deg){ return deg*Math.PI/180; }
+
+  function predictRange(v0, angDeg, g){
+    const ang = toRad(angDeg);
+    const R = (v0*v0*Math.sin(2*ang))/g;            // дальность
+    const H = (v0*v0*Math.sin(ang)*Math.sin(ang))/(2*g); // высота
+    const T = (2*v0*Math.sin(ang))/g;               // время полёта
+    return {R, H, T};
+  }
+
+  function autoScale(){
+    const v0 = +ui.v0.value;
+    const ang = +ui.ang.value;
+    const g = +ui.g.value;
+    const {R, H} = predictRange(v0, ang, g);
+    // Запас по краям
+    const padX = 40, padY = 30;
+    const usableW = cv.width - 2*padX;
+    const usableH = (groundYpx - padY) - padY;
+    const sx = R > 0 ? usableW / Math.max(R, 1) : 5;
+    const sy = H > 0 ? usableH / Math.max(H, 1) : 5;
+    // берём одинаковый масштаб, чтобы не искажать
+    scale = Math.max(2, Math.min(sx, sy));
+  }
+
+  function resetSim(){
+    running = false;
+    t = 0;
+    const v0 = +ui.v0.value;
+    const ang = +ui.ang.value;
+    const g = +ui.g.value;
+
+    const angRad = toRad(ang);
+    vx = v0 * Math.cos(angRad);
+    vy = v0 * Math.sin(angRad);
+
+    x = 0;
+    y = 0;
+    xBike = 0;
+
+    const pred = predictRange(v0, ang, g);
+    tFlight = Math.max(0, pred.T);
+
+    autoScale();
+    draw();
+    updateKPI();
+    ui.rKpi.textContent = pred.R > 0 ? pred.R.toFixed(2) + " м" : "—";
+  }
+
+  function updateKPI(){
+    ui.tKpi.textContent = t.toFixed(2) + " с";
+    ui.xKpi.textContent = x.toFixed(2) + " м";
+    ui.yKpi.textContent = y.toFixed(2) + " м";
+  }
+
+  function worldToCanvas(wx, wy){
+    // wx: вправо +, wy: вверх +
+    const px = 40 + wx * scale;
+    const py = groundYpx - wy * scale;
+    return {x:px, y:py};
+  }
+
+  function drawAxesAndGround(){
+    // сетка
+    ctx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue('--grid') || '#e7e7e7';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for(let gx=40; gx<cv.width-10; gx+=40){
+      ctx.moveTo(gx, 10);
+      ctx.lineTo(gx, cv.height-10);
+    }
+    for(let gy=10; gy<cv.height-10; gy+=40){
+      ctx.moveTo(10, gy);
+      ctx.lineTo(cv.width-10, gy);
+    }
+    ctx.stroke();
+
+    // земля
+    ctx.strokeStyle = '#555';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(10, groundYpx);
+    ctx.lineTo(cv.width-10, groundYpx);
+    ctx.stroke();
+
+    // подписи осей
+    ctx.fillStyle = '#333';
+    ctx.font = '12px system-ui, sans-serif';
+    ctx.fillText('x (м)', cv.width-36, groundYpx-6);
+    ctx.fillText('y (м)', 14, 18);
+  }
+
+  function drawVectors(px, py, vx, vy){
+    // стрелки скорости по осям
+    // v_x — оранжевый
+    const vxLen = 40 * Math.sign(vx || 1);
+    ctx.strokeStyle = '#e76f51';
+    ctx.fillStyle = '#e76f51';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(px, py);
+    ctx.lineTo(px + vxLen, py);
+    ctx.stroke();
+    // наконечник
+    ctx.beginPath();
+    ctx.moveTo(px + vxLen, py);
+    ctx.lineTo(px + vxLen - 6*Math.sign(vxLen), py - 4);
+    ctx.lineTo(px + vxLen - 6*Math.sign(vxLen), py + 4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillText('vₓ', px + vxLen + 6*Math.sign(vxLen), py - 6);
+
+    // v_y — тёмно-синий
+    const vyLen = -Math.sign(vy||1) * 40; // вверх — отрицательный пиксель
+    ctx.strokeStyle = '#264653';
+    ctx.fillStyle = '#264653';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(px, py);
+    ctx.lineTo(px, py + vyLen);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(px, py + vyLen);
+    ctx.lineTo(px - 4, py + vyLen + 6*Math.sign(vyLen));
+    ctx.lineTo(px + 4, py + vyLen + 6*Math.sign(vyLen));
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillText('vᵧ', px + 6, py + vyLen - 6*Math.sign(vyLen));
+  }
+
+  // Храним пройденную траекторию для отрисовки
+  const trail = [];
+  function addTrail(wx, wy){
+    trail.push({x:wx, y:wy});
+    if(trail.length > 2000) trail.shift();
+  }
+  function drawTrail(){
+    if(trail.length<2) return;
+    ctx.strokeStyle = '#000';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    const p0 = worldToCanvas(trail[0].x, trail[0].y);
+    ctx.moveTo(p0.x, p0.y);
+    for(let i=1;i<trail.length;i++){
+      const p = worldToCanvas(trail[i].x, trail[i].y);
+      ctx.lineTo(p.x, p.y);
+    }
+    ctx.stroke();
+  }
+
+  function drawBike(wx){
+    const p = worldToCanvas(wx, 0);
+    // упрощённый «байк»
+    const w = 38, h = 16;
+    ctx.fillStyle = '#2a9d8f';
+    ctx.fillRect(p.x - w/2, p.y - h - 2, w, h);
+    // колёса
+    ctx.strokeStyle = '#2a9d8f';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(p.x - w/3, p.y - 2, 6, 0, Math.PI*2);
+    ctx.arc(p.x + w/3, p.y - 2, 6, 0, Math.PI*2);
+    ctx.stroke();
+  }
+
+  function drawProjectionLine(wx, wy){
+    // пунктир опускаем от снаряда до земли (или до велосипеда)
+    const pTop = worldToCanvas(wx, wy);
+    const pBottom = worldToCanvas(wx, 0);
+    ctx.setLineDash([6,6]);
+    ctx.strokeStyle = '#888';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(pTop.x, pTop.y);
+    ctx.lineTo(pBottom.x, pBottom.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  function draw(){
+    ctx.clearRect(0,0,cv.width,cv.height);
+    drawAxesAndGround();
+    drawTrail();
+
+    // снаряд
+    const P = worldToCanvas(x, y);
+    ctx.fillStyle = '#111';
+    ctx.beginPath();
+    ctx.arc(P.x, P.y, 5, 0, Math.PI*2);
+    ctx.fill();
+
+    // векторы скорости в текущей точке
+    drawVectors(P.x, P.y, vx, vy);
+
+    // проекция на землю
+    drawProjectionLine(x, y);
+
+    // велосипед, если сценарий bike
+    if(ui.scenario.value === 'bike'){
+      drawBike(xBike);
+    }
+
+    // подписи учебные
+    ctx.fillStyle = '#333';
+    ctx.font = '13px system-ui,sans-serif';
+    ctx.fillText('Горизонтальное: равномерно (vₓ = const)', 54, 24);
+    ctx.fillText('Вертикальное: равноускоренно (g вниз)', 54, 42);
+  }
+
+  function stepSim(customDt=null){
+    const g = +ui.g.value;
+    const dtLoc = (customDt ?? dt);
+
+    // обновление снаряда (идеальный бросок без сопротивления)
+    x += vx * dtLoc;
+    vy += -g * dtLoc;
+    y += vy * dtLoc;
+
+    // велосипед (равномерно вдоль x с v = v0 cos a)
+    if(ui.scenario.value === 'bike'){
+      const v0 = +ui.v0.value;
+      const ang = +ui.ang.value;
+      xBike += v0*Math.cos(toRad(ang)) * dtLoc;
+    }
+
+    t += dtLoc;
+    addTrail(x, Math.max(0,y)); // не уходим ниже пола в "хвосте"
+    updateKPI();
+
+    // остановка при приземлении (y<=0, кроме самого старта)
+    if(y <= 0 && t > 1e-6){
+      running = false;
+      y = 0;
+    }
+  }
+
+  function loop(){
+    if(running){
+      // чтобы симуляция не зависела от fps, делаем несколько подшагов
+      const substeps = 2;
+      for(let i=0;i<substeps;i++){ stepSim(dt/substeps); }
+      draw();
+      requestAnimationFrame(loop);
+    } else {
+      draw();
+    }
+  }
+
+  // UI
+  ui.start.onclick = () => {
+    if(!running){
+      running = true;
+      requestAnimationFrame(loop);
+    }
+  };
+  ui.pause.onclick = () => { running = false; };
+  ui.reset.onclick = () => { trail.length = 0; resetSim(); };
+  ui.step.onclick  = () => { running = false; stepSim(0.05); draw(); };
+
+  ui.random.onclick = () => {
+    // реалистичные случайные параметры
+    const rand = (a,b)=> a + Math.random()*(b-a);
+    ui.v0.value = (rand(12,32)).toFixed(1);
+    ui.ang.value = (rand(15,70)).toFixed(1);
+    ui.g.value = (Math.random()<0.15 ? 1.62 : 9.81).toFixed(2); // иногда Луна :)
+    trail.length = 0;
+    resetSim();
+  };
+
+  ["scenario","v0","ang","g"].forEach(id=>{
+    $(id).addEventListener("change", ()=>{
+      trail.length = 0;
+      resetSim();
+    });
+    $(id).addEventListener("input", ()=>{
+      // мягкое обновление при вводе
+      trail.length = 0;
+      resetSim();
+    });
+  });
+
+  // стартовое состояние
+  resetSim();
+})();
+</script>
+</body>
+</html>
